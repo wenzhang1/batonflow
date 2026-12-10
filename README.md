@@ -45,6 +45,7 @@
       <a href="#configuration-reference-batonflowconfigjson">Configuration Reference (batonflow.config.json)</a>
       <ul>
         <li><a href="#core-sections">Core Sections</a></li>
+        <li><a href="#enable-acp-for-an-executor">Enable ACP for an Executor</a></li>
         <li><a href="#3-mode-exhaustion-policy-short_limit-vs-weekly_limit">3-Mode Exhaustion Policy (short_limit vs weekly_limit)</a></li>
         <li><a href="#cli-commands-flags--exit-codes">CLI Commands, Flags &amp; Exit Codes</a></li>
       </ul>
@@ -227,6 +228,24 @@ See [`batonflow.config.example.json`](batonflow.config.example.json) for the ful
 > **Reasoning / Thinking Effort (`--effort`):** Supports `low`, `medium`, `high`, `xhigh`, and `max`. When omitted, `batonflow` uses `default_effort[tier]` (`high` → `high`, `low` → `medium`). Use `effort_map` to safely downgrade unsupported levels during failover (e.g., mapping `max` → `xhigh` for `agy` / Gemini 4).
 >
 > **Safe Command Templates:** `commands` supports both **argv arrays** (recommended—executed with `shell: false`, 100% immune to quote/backtick/newline/`$VAR` corruption) and **string templates** (e.g., `"codex exec -m {{model}} -c model_reasoning_effort={{effort}} \"{{task}}\""`, safely tokenized or POSIX-quoted automatically).
+
+### Enable ACP for an Executor
+
+CLI remains the default. To use [Agent Client Protocol v1](https://agentclientprotocol.com/protocol/v1/overview) for an executor, add its stdio launch command to `acp_commands` in `batonflow.config.json`. For example, the default configuration uses the executor ID `gemini` for Antigravity. A signed-in version of Antigravity CLI that supports `agy acp` can use this configuration. See [Antigravity ACP setup](https://antigravity.google/docs/cli/acp/).
+
+```json
+{
+  "acp_commands": {
+    "gemini": ["agy", "acp"]
+  }
+}
+```
+
+Merge this field into your existing configuration. Remove the executor's entry to return it to its CLI command. A single `executor_chain` can contain both transports. To verify the selected transport, run `batonflow --dry-run --executor gemini --tier high --task "Check ACP routing"` and look for `transport=acp`.
+
+Use an argument array for each ACP command. The task is sent inside a new ACP session. Launch arguments support `{{model}}` and `{{effort}}` for agents that accept them. batonflow also sets the routed model and effort when the session advertises the matching choices.
+
+ACP uses the same timeouts and logs as CLI. A rate-limit error reported by the ACP agent can trigger handoff to the next executor. Sign in with the agent before dispatching tasks, and configure its permissions for unattended work. batonflow cancels interactive ACP permission requests, and `batonflow mode` changes CLI presets only.
 
 ### 3-Mode Exhaustion Policy (`short_limit` vs `weekly_limit`)
 

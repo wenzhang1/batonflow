@@ -15,6 +15,7 @@ const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const BIN_PATH = path.join(PROJECT_ROOT, 'bin', 'batonflow');
 const MOCK_EXECUTOR = path.join(__dirname, 'mock-executor.mjs');
+const MOCK_ACP_AGENT = path.join(__dirname, 'mock-acp-agent.mjs');
 
 const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'batonflow-tests-'));
 
@@ -758,6 +759,112 @@ test('26. Dual timeout: idle_timeout_seconds resets on live output, kills silent
   assert.equal(hardRes.status, 1, hardRes.stderr);
   assert.match(hardRes.stderr, /TIMEOUT: executor "codex" exceeded total timeout of 1s/);
   assert.match(hardRes.stderr, /RESULT exit=1 reason=timeout/);
+});
+
+function mockAcpCommand(scenario) {
+  return [process.execPath, MOCK_ACP_AGENT, scenario, '{{model}}', '{{effort}}'];
+}
+
+test('27. ACP dispatch sends the task over JSON-RPC and uses model and effort routing', () => {
+  const { dir } = createTestWorkspace('acp-dispatch', {
+    acp_commands: { codex: mockAcpCommand('success') },
+    executor_prompt_prefix: 'Executor instructions.\n\n',
+  });
+  const task = '添加测试\n保留 `quotes` 和 $VALUE';
+  const args = ['--tier', 'high', '--effort', 'xhigh', '--task', task];
+  const preview = runBatonflow([...args, '--dry-run'], { cwd: dir });
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /\[codex\].*transport=acp/);
+  const acpLaunch = preview.stdout.split('\n').find((line) => line.includes('mock-acp-agent.mjs'));
+  assert.ok(acpLaunch);
+  assert.ok(!acpLaunch.includes('添加测试'));
+  assert.ok(!fs.existsSync(path.join(dir, '.batonflow')));
+
+  const res = runBatonflow(args, { cwd: dir });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(parseMockJson(res.stdout), {
+    task: 'Executor instructions.\n\n' + task,
+    model: 'codex-high-model',
+    effort: 'xhigh',
+    role: 'executor',
+  });
+  const state = JSON.parse(fs.readFileSync(path.join(dir, '.batonflow/state.json'), 'utf8'));
+  assert.equal(state.last_result.executor, 'codex');
+  const log = fs.readFileSync(state.last_result.log_path, 'utf8');
+  assert.ok(log.includes(res.stdout.trim()));
+  assert.match(log, /exit_code:\s+0/);
+});
+
+test('28. ACP rate limits classify RPC diagnostics and hand off to a CLI executor', () => {
+  const { dir } = createTestWorkspace('acp-rate-limit', {
+    acp_commands: { codex: mockAcpCommand('short-limit') },
+  });
+  const res = runBatonflow(['--tier', 'high', '--task', 'Update documentation'], { cwd: dir });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /HANDOFF codex \(short_limit/);
+  assert.equal(parseMockJson(res.stdout).executor, 'claude');
+  const state = JSON.parse(fs.readFileSync(path.join(dir, '.batonflow/state.json'), 'utf8'));
+  assert.equal(state.executors.codex.limit_type, 'short_limit');
+});
+
+test('29. ACP refuses to treat an incomplete or refused prompt as successful', () => {
+  for (const scenario of ['close', 'refusal']) {
+    const { dir } = createTestWorkspace(`acp-${scenario}`, {
+      acp_commands: { codex: mockAcpCommand(scenario) },
+    });
+    const res = runBatonflow(['--tier', 'high', '--task', 'Update documentation'], { cwd: dir });
+    assert.equal(res.status, 1, res.stderr);
+    assert.match(res.stderr, scenario === 'close' ? /ACP.*closed/ : /ACP.*refusal/);
+    assert.doesNotMatch(res.stderr, /HANDOFF/);
+  }
+});
+
+test('30. ACP uses the executor idle timeout while waiting for the prompt response', () => {
+  const { dir } = createTestWorkspace('acp-timeout', {
+    acp_commands: { codex: mockAcpCommand('hang') },
+    idle_timeout_seconds: 1,
+  });
+  const res = runBatonflow(['--tier', 'high', '--task', 'Update documentation'], { cwd: dir });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /RESULT exit=1 reason=idle_timeout/);
+});
+
+test('31. ACP commands require an argv array and keep tasks out of startup arguments', () => {
+  for (const command of ['gemini --acp', ['gemini', '--acp', '{{task}}']]) {
+    const { dir } = createTestWorkspace('acp-invalid-config', { acp_commands: { codex: command } });
+    const res = runBatonflow(['--dry-run', '--tier', 'high', '--task', 'Update documentation'], {
+      cwd: dir,
+    });
+    assert.equal(res.status, 1, res.stderr);
+    assert.match(res.stderr, /acp_commands\.codex/);
+  }
+});
+
+test('32. ACP supports agents advertising a combined model and reasoning ID', () => {
+  const { dir } = createTestWorkspace('acp-combined-model', {
+    acp_commands: { codex: mockAcpCommand('combined-model') },
+  });
+  const res = runBatonflow(['--tier', 'high', '--effort', 'xhigh', '--task', 'Update documentation'], {
+    cwd: dir,
+  });
+  assert.equal(res.status, 0, res.stderr);
+});
+
+test('33. ACP completion cleans up executor processes that ignore SIGTERM', () => {
+  const { dir } = createTestWorkspace('acp-descendant', {
+    acp_commands: { codex: mockAcpCommand('descendant') },
+  });
+  const res = runBatonflow(['--tier', 'high', '--task', 'Update documentation'], { cwd: dir });
+  assert.equal(res.status, 0, res.stderr);
+  const heartbeat = path.join(dir, 'background-heartbeat');
+  const initialSize = fs.statSync(heartbeat).size;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+  const finalSize = fs.statSync(heartbeat).size;
+  if (finalSize > initialSize) {
+    const pid = Number(fs.readFileSync(path.join(dir, 'background-pid'), 'utf8'));
+    process.kill(pid, 'SIGKILL');
+  }
+  assert.equal(finalSize, initialSize, 'ACP worker kept running after batonflow returned');
 });
 
 // Run all tests

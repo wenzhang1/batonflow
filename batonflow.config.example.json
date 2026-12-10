@@ -60,6 +60,7 @@
       "{{effort}}"
     ]
   },
+  "acp_commands": {},
   "weekly_limit_patterns": [
     "weekly[\\s_-]*(usage[\\s_-]*)?(limit|quota|cap)",
     "7[\\s-]*day[\\s_-]*(limit|quota)",
