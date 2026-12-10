@@ -352,7 +352,8 @@ async function main() {
       );
       console.log('Execution plan:');
       steps.forEach((step, idx) => {
-        console.log(`  ${idx + 1}. [${step.executor}] model=${step.model} effort=${step.effort}`);
+        const transport = step.acpTask === undefined ? '' : ' transport=acp';
+        console.log(`  ${idx + 1}. [${step.executor}] model=${step.model} effort=${step.effort}${transport}`);
         console.log(`     cmd: ${step.display}`);
       });
       process.exit(EXIT_OK);

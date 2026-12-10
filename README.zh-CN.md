@@ -45,6 +45,7 @@
       <a href="#配置说明batonflowconfigjson">配置说明（batonflow.config.json）</a>
       <ul>
         <li><a href="#核心字段">核心字段</a></li>
+        <li><a href="#为执行者启用-acp">为执行者启用 ACP</a></li>
         <li><a href="#5-小时限额-vs-周限额三模式耗尽策略配置">5 小时限额 vs 周限额：三模式耗尽策略配置</a></li>
         <li><a href="#命令参数与退出码">命令、参数与退出码</a></li>
       </ul>
@@ -229,6 +230,24 @@ batonflow --dry-run --tier high --task "验证执行链路与模型路由"
 > **思维/推理强度控制（`--effort`）**：原生支持 `low` / `medium` / `high` / `xhigh` / `max` 5 档。不传 `--effort` 时自动采用 `default_effort[tier]`（默认 `high` 档用 `high`，`low` 档用 `medium`）；`effort_map` 可在接力时自动把目标 CLI 不支持的档位做平滑降级（例如把 `max` 自动映射为 `agy`/Gemini 4 支持的 `xhigh`，防止接力报错）。
 >
 > **命令模板双格式安全兼容**：推荐使用**参数数组格式**（`shell: false` 直接传递参数，任务中包含多行代码块、引号、反引号、`$VAR` 也不会产生转义错误）；同时也兼容单行**字符串模板**（如 `"codex exec -m {{model}} -c model_reasoning_effort={{effort}} \"{{task}}\""`），内部会自动安全分词或 POSIX 转义。
+
+### 为执行者启用 ACP
+
+CLI 仍是默认调用方式。要为某个执行者启用 [Agent Client Protocol v1](https://agentclientprotocol.com/protocol/v1/overview)，请在 `batonflow.config.json` 的 `acp_commands` 中添加该执行者的 stdio 启动命令。默认配置以 `gemini` 作为 Antigravity 的执行者 ID。登录支持 `agy acp` 的 Antigravity CLI 后，即可使用以下配置。参见 [Antigravity ACP 配置说明](https://antigravity.google/docs/cli/acp/)。
+
+```json
+{
+  "acp_commands": {
+    "gemini": ["agy", "acp"]
+  }
+}
+```
+
+将这个字段合并到现有配置。删除相应条目即可切回该执行者的 CLI 命令。同一条 `executor_chain` 可以混用 CLI 和 ACP。运行 `batonflow --dry-run --executor gemini --tier high --task "检查 ACP 路由"`，输出中的 `transport=acp` 表示该执行者将通过 ACP 调用。
+
+ACP 启动命令使用参数数组，任务则在新建的 ACP 会话中发送。对于支持相应启动参数的执行者，参数中可以使用 `{{model}}` 和 `{{effort}}`。会话公布的选项与配置匹配时，batonflow 也会在会话中设置模型和推理强度。
+
+ACP 沿用现有的超时和日志机制。执行者报告限流错误时，可以切换到接力链中的下一个执行者。派发任务前请先登录执行者，并在执行者中配置无人值守所需的权限。batonflow 会取消交互式 ACP 权限请求，`batonflow mode` 只调整 CLI 权限预设。
 
 ### 5 小时限额 vs 周限额：三模式耗尽策略配置
 
