@@ -1,301 +1,216 @@
+<a id="readme-top"></a>
+
 # batonflow
 
-**Pass the coding baton across any AI CLI—with automatic failover and zero lost context.**
+Run coding tasks across AI CLIs with automatic failover and resume work from Git checkpoints.
 
-English | [简体中文](README.zh-CN.md)
+[![npm version][npm-badge]][npm-package]
+[![CI status][ci-badge]][ci-workflow]
+[![MIT license][license-badge]](LICENSE)
 
----
+[Try the demo](#try-the-mock-relay) · [Usage guide](examples/USAGE_GUIDE.md) · [Report a bug][bug-report] · [Request a feature][feature-request] · [简体中文](README.zh-CN.md)
 
-`batonflow` is a lightweight, **zero-dependency**, client-decoupled local multi-agent (**Planner + Executor**) relay scheduler. Pair any AI coding CLI—such as **Antigravity / Gemini**, **Claude Code**, **Codex CLI**, or custom local wrappers—into a resilient coding pipeline featuring:
+<details>
+<summary>Table of contents</summary>
 
-- **Dynamic task batching**: Single-step dispatch for high-risk core logic; 2–3 task bundling for low-risk boilerplate.
-- **Capability tier routing (`high` / `low`)**: Dynamically maps abstract tiers to the right model per CLI.
-- **Layered rate-limit detection & automatic failover**: Distinguishes **5-hour rolling / short-term limits** (`short_limit`) from **weekly / billing hard quotas** (`weekly_limit`), handing off automatically along `executor_chain`.
-- **3-mode exhaustion policy**: Independently configure **`planner_takeover`**, **`manual_pause`**, or **`auto_wait`** (with smart reset-time parsing & automatic retry) for both short-term and weekly limits.
-- **One-command project setup (`batonflow init`)**: Enter any project and run `batonflow init` to scaffold config, workflow, task board, and a **universal cross-client Agent Skill** (`skills/batonflow/SKILL.md` installed to `.agents/skills/` and `.claude/skills/`, plus `batonflow init --global-skill` for machine-wide discovery across Antigravity, Claude Code, Codex, Gemini CLI, Cursor, and OpenCode).
-- **Cross-client checkpoint resume**: Git commits + `PLAN.md` preserve exact state so any Planner client can resume seamlessly with zero lost context.
-- **Safe coexistence with `AGENTS.md` / `CLAUDE.md`**: Three-layer anti-collision protection (idempotent marker append, `[BATONFLOW_EXECUTOR_MODE]` preamble, and hard `BATONFLOW_DEPTH` recursion lock).
+- [About the project](#about-the-project)
+- [Getting started](#getting-started)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [CLI reference](#cli-reference)
+- [Contributing](#contributing)
+- [License](#license)
+- [Acknowledgments](#acknowledgments)
 
----
+</details>
 
-## Architecture & Relay Flow
+## About the project
+
+`batonflow` is a local Node.js CLI with zero runtime dependencies. A **Planner** breaks down work in `PLAN.md` and dispatches each task to an **Executor** such as Codex CLI, Claude Code, Antigravity (`agy`), or a custom command.
+
+- **Route by task complexity.** The Planner can dispatch complex tasks individually and group related routine tasks. Choose a `high` or `low` model tier and set reasoning effort per task.
+- **Switch executors on rate limits.** When an executor hits a short-term limit or a hard quota, batonflow records its cooldown and tries the next executor in your configured order.
+- **Resume with another Planner.** The Planner reviews the diff, runs your verification commands, and records progress in `PLAN.md` and Git commits. Another Planner can read those checkpoints and pick up the next task.
+
+## Getting started
+
+### Prerequisites
+
+- Node.js 18 or later and npm on macOS or Linux.
+- Git for the Planner workflow and its checkpoints.
+- At least one installed and authenticated AI CLI for live runs. The mock demo works with Node.js and npm alone.
+
+### Try the mock relay
+
+Run this in a scratch directory. The demo first simulates a Codex rate limit, then hands the same task to a mock Claude executor. It makes no AI API calls and writes mock state and logs under `.batonflow/`.
+
+```bash
+npx --yes batonflow --mock failover --tier high --task "Add parser tests"
+```
+
+### Install and initialize
+
+```bash
+npm install -g batonflow
+cd /path/to/your-project
+batonflow init
+```
+
+To install from source, clone [the repository][repository] and run `npm link` from the checkout.
+
+Initialization creates these project files and adds runtime logs and state to `.gitignore`.
+
+| File | Purpose |
+| --- | --- |
+| `batonflow.config.json` | Executor order, models, commands, and failover policies |
+| `.batonflow/WORKFLOW.md` | Planner instructions for dispatch, verification, and recovery |
+| `PLAN.md` | Tasks, verification commands, and handoff notes |
+
+By default, initialization also installs the project skills and adapters. Use `batonflow init --adapter claude-code` for Claude Code only, or `batonflow init --adapter none` for CLI-only setup. To install the skill for your user account, run `batonflow init --global-skill` and initialize each project separately. See the [skill installation paths](examples/USAGE_GUIDE.md#choose-how-your-ai-clients-load-the-universal-batonflow-skill).
+
+Edit `batonflow.config.json` to put your installed CLIs in `executor_chain` in priority order. Confirm that each executor has a command and a model your account can use in both `high` and `low` tiers. The example config uses `agy` as the executable for the `gemini` entry.
+
+## Usage
+
+### Work with a Planner
+
+Open the initialized project in a client that loads the [batonflow skill](skills/batonflow/SKILL.md) and ask it to plan and dispatch a task.
+
+> Use batonflow to plan and dispatch "Add parser tests". Show me the plan before running it.
+
+The Planner reads `.batonflow/WORKFLOW.md`, prepares `PLAN.md`, and dispatches work. To resume in a different client, open the same repository and ask it to continue with batonflow using `PLAN.md` and the latest Git checkpoint.
+
+batonflow gives executors a role prompt and blocks nested dispatch. The Claude Code adapter adds a marked block to an existing `CLAUDE.md` so the project's instructions stay in place. See the [Planner workflow](templates/WORKFLOW.md) for batching and recovery details.
+
+### Dispatch from the terminal
+
+Preview the resolved commands, then run a task or pass a longer prompt from a file.
+
+```bash
+batonflow --dry-run --tier low --task "Add parser tests"
+batonflow --tier low --task "Add parser tests"
+batonflow --tier high --effort xhigh --task-file ./task.md
+```
+
+A dry run shows routing without starting any executors. A direct dispatch runs the requested executor task. The Planner workflow manages reviews, plan updates, and commits.
+
+### How failover works
 
 ```mermaid
 flowchart TD
-    P["Planner (Antigravity / Claude Code / Any Client)"] -->|"Read PLAN.md & WORKFLOW.md"| B["Dynamic Batching & Tier Selection (high / low)"]
-    B -->|"batonflow --tier high --task ..."| C["batonflow Scheduler (Zero-Dep Node.js)"]
-    C -->|"1st Executor"| E1["Codex CLI"]
-    E1 -->|"Exit 0"| V["Planner Audits git diff + Runs Tests"]
-    E1 -->|"429 / Rate Limit / Weekly Limit"| E2["Backup Executor: Claude Code"]
-    E2 -->|"Exit 0"| V
-    E2 -->|"Rate Limit / Weekly Limit"| E3["Backup Executor: Gemini CLI"]
-    E3 -->|"Exit 0"| V
-    E1 & E2 & E3 -->|"Normal Error / Timeout"| ERR["Exit 1: Inspect Log & Retry (Max 2x)"]
-    E3 -->|"All Exhausted"| POL{"Classify Limit & Apply exhaustion_policy"}
-    POL -->|"short_limit + auto_wait"| WAIT["Parse Reset Time / Sleep & Auto-Retry"]
-    WAIT --> C
-    POL -->|"manual_pause (default for 5h short_limit)"| PAUSE["Exit 2/3: Clean Dirty Diff, Mark [!] in PLAN.md & Pause"]
-    POL -->|"planner_takeover (default for weekly_limit)"| TAKE["Exit 2/3: Planner Takes Over Remaining PLAN.md Directly"]
-    V -->|"Pass"| GIT["Mark [x] in PLAN.md + git commit Checkpoint"]
-    V -->|"Fail"| ERR
+    P["Planner or terminal dispatch"] --> E["Run the next configured executor"]
+    E -->|"Success"| S["Return exit 0"]
+    E -->|"Error or timeout"| F["Return exit 1 and report the log"]
+    E -->|"Rate limit, quota, or missing CLI"| C{"Another executor available?"}
+    C -->|"Yes"| E
+    C -->|"No"| A["Apply exhaustion policy"]
+    A -->|"Retry when the wait ends"| E
+    A -->|"Pause or Planner takeover"| X["Return exit 2 or 3 with next_action"]
+    S --> V["Planner reviews the diff, runs checks, and commits"]
 ```
 
----
+Use `batonflow --status` to inspect cooldowns and the last result. Executor logs go to `.batonflow/logs/` by default. For more relay and recovery examples, see the [usage guide](examples/USAGE_GUIDE.md).
 
-## Quick Start
+## Configuration
 
-### Requirements
-- **Node.js ≥ 18** (zero external npm dependencies; `dependencies: {}`)
-- **macOS or Linux** + `git`
-- One or more AI coding CLIs installed locally (e.g., `codex`, `claude`, `gemini`)
+Start with the [full example configuration](batonflow.config.example.json).
 
-### 1. Install via npm (or From Source)
+| Setting | What it controls |
+| --- | --- |
+| `executor_chain` | Order in which batonflow tries executors |
+| `tiers` | Per-executor model for each capability tier |
+| `commands` | Command templates for each executor. Argument arrays support `{{model}}`, `{{effort}}`, and `{{task}}` |
+| `default_effort`, `effort_map` | Default reasoning effort per tier and remapping for each executor |
+| `rate_limit_patterns`, `weekly_limit_patterns` | Error-output patterns used to classify short-term limits and hard quotas |
+| `exhaustion_policy`, `cooldown_seconds` | What happens when every executor is exhausted and how long to skip rate-limited executors |
+| `timeout_seconds`, `idle_timeout_seconds` | Maximum runtime (default 30 minutes) and time without output (default 10 minutes). Set the idle timeout to `0` to disable it |
+| `log_dir`, `state_file` | Paths for executor logs and saved cooldowns |
 
-```bash
-# Option A: Global install via npm
-npm install -g batonflow
+Executors run non-interactively. `batonflow mode safe` applies the default permission presets for the built-in executor commands. Use `batonflow mode yolo` only in an isolated environment where you intend to bypass executor permission checks.
 
-# Option B: Zero-install one-off via npx
-npx batonflow init
+### Exhaustion policies
 
-# Option C: From source (no npm install needed)
-git clone https://github.com/wenzhang1/batonflow.git
-cd batonflow && npm link
-```
+Set a policy independently for `short_limit` (such as HTTP 429 or rolling usage limits) and `weekly_limit` (such as weekly, monthly, or billing quotas).
 
-### 2. Initialize Inside Any Project
+| Policy | Behavior |
+| --- | --- |
+| `manual_pause` | Reports the reset hint when available so the Planner can pause. Default for short-term limits. |
+| `planner_takeover` | Tells the Planner to continue the work directly. Default for hard quotas. |
+| `auto_wait` | Waits for a detected reset or the configured polling interval, then retries. When the wait budget runs out, it uses `exhaustion_policy.auto_wait.on_timeout`. |
 
-```bash
-cd /path/to/your-project
-batonflow init
-# Optional: batonflow init --adapter antigravity | claude-code | codex | all | none
+### Add an executor
 
-# Optional: Install the universal Agent Skill globally (once, for all repositories & clients)
-batonflow init --global-skill
-# Or target a single client: batonflow init --global-skill antigravity | claude-code | codex
-```
-
-`batonflow init` safely creates:
-- `batonflow.config.json` (never overwrites existing without `--force`)
-- `.batonflow/WORKFLOW.md` (standard Planner rules)
-- `PLAN.md` (task board & checkpoint recovery log)
-- `.agents/skills/batonflow/SKILL.md` (**Universal Agent Skill** for Antigravity, Codex, Gemini CLI, Cursor, OpenCode) & `.agent/rules/batonflow.md`
-- `.claude/skills/batonflow/SKILL.md` (**Claude Code Skill**, invocable via `/batonflow`), idempotent `CLAUDE.md` marker block (`<!-- batonflow:start --> ... <!-- batonflow:end -->`), and `.claude/settings.json` allowlist (if not already present)
-- Appends `.batonflow/logs/` and `.batonflow/*.json` to `.gitignore`
-
-> **How to use after `batonflow init`?** Just open the project in **Antigravity, Claude Code, Codex, or Cursor** and say: *"Use batonflow to break down `<your feature>` into `PLAN.md` and dispatch it."* Normal everyday chats are never interrupted—the universal Skill only activates when you invoke `batonflow` or `PLAN.md`.
->
-> See the full step-by-step walkthrough with real prompt & failover examples in **[examples/USAGE_GUIDE.md](examples/USAGE_GUIDE.md)** ([中文实战指南](examples/USAGE_GUIDE.zh-CN.md)).
-
-### 3. Try Built-in Mock Relay (Zero API Cost)
-
-```bash
-# Simulate Codex hitting a 5-hour 429 rate limit -> automatic handoff to Claude
-batonflow --mock failover --tier high --task "Implement JWT refresh middleware"
-
-# Simulate all executors hitting weekly quota -> exit 3 + next_action=planner_takeover
-batonflow --mock weekly-limit --tier high --task "Migrate database schema"
-
-# Simulate auto_wait recovery -> sleeps 1s and auto-retries to exit 0
-batonflow --mock auto-wait --tier low --task "Add unit tests"
-```
-
-### 4. Dry-Run Verify
-
-```bash
-cd /path/to/your-project
-batonflow --dry-run --tier high --task "Verify executor chain and model routing"
-```
-
----
-
-## Configuration Reference (`batonflow.config.json`)
-
-See [`batonflow.config.example.json`](batonflow.config.example.json) for the full template.
-
-### Core Sections
+Add your executor to `executor_chain`, add entries to both model tiers, and define its command template. This example uses an executable wrapper in the project that accepts a model and task as arguments.
 
 ```json
 {
-  "executor_chain": ["codex", "claude", "gemini"],
+  "executor_chain": ["codex", "local"],
   "tiers": {
-    "high": {
-      "codex": "gpt-6.2-astra",
-      "claude": "claude-opus-5-5",
-      "gemini": "gemini-4-neon"
-    },
-    "low": {
-      "codex": "gpt-6.2-sol",
-      "claude": "claude-sonnet-5-5",
-      "gemini": "gemini-4-hydrogen"
-    }
-  },
-  "default_effort": {
-    "high": "high",
-    "low": "medium"
-  },
-  "effort_map": {
-    "gemini": {
-      "max": "xhigh"
-    }
+    "high": { "local": "large" },
+    "low": { "local": "small" }
   },
   "commands": {
-    "codex": ["codex", "exec", "--sandbox", "workspace-write", "-m", "{{model}}", "-c", "model_reasoning_effort={{effort}}", "{{task}}"],
-    "claude": ["claude", "-p", "--permission-mode", "acceptEdits", "--model", "{{model}}", "--effort", "{{effort}}", "{{task}}"],
-    "gemini": ["agy", "--mode=auto", "-p", "{{task}}", "--model", "{{model}}", "--effort", "{{effort}}"]
+    "local": ["./scripts/run-local-executor", "{{model}}", "{{task}}"]
   }
 }
 ```
 
-> **Non-Interactive Executor Permissions (`safe` vs `yolo`):**
-> Because `batonflow` invokes Executor CLIs headlessly (`stdin` closed), Executors cannot pause for interactive `[y/N]` prompts. `batonflow` provides two built-in permission presets you can switch anytime with a single command:
->
-> | Executor | `safe` Mode (Default — Local Dev) | Scope | `yolo` Mode (Isolated Containers / VMs ONLY) |
-> | :--- | :--- | :--- | :--- |
-> | **Codex CLI** | `--sandbox workspace-write` | Read/write **current workspace only**; protects system files & `.git` | `--yolo` |
-> | **Claude Code** | `--permission-mode acceptEdits` | Auto-allows workspace reads/edits; add `--allowedTools "Read,Edit,Bash(npm test:*)"` if needed | `--dangerously-skip-permissions` |
-> | **Gemini 4 (`agy`)** | `--mode=auto` | Auto-runs routine workspace edits while guarding destructive actions | `--dangerously-skip-permissions` |
->
-> Switch modes anytime (preserves your custom models, policies, and third-party executors):
-> ```bash
-> # Initialize directly in isolated container/VM full-bypass mode:
-> batonflow init --permission-mode yolo
->
-> # Or switch an existing project anytime:
-> batonflow mode yolo    # WARNING: use ONLY in isolated Docker containers, ephemeral VMs, or CI
-> batonflow mode safe    # Switch back to scoped workspace-write defaults
-> ```
->
-> **Dual Timeout Protection (`idle_timeout_seconds` + `timeout_seconds`):**
-> Both timers run in parallel (whichever expires first terminates the process group cleanly):
-> - **`idle_timeout_seconds`** *(default `600` = 10 min; set `0` to disable)*: Resets automatically whenever the Executor emits any `stdout`/`stderr` output, so active long-running coding tasks keep running while genuinely frozen processes are terminated cleanly (`exit 1`, `reason=idle_timeout`). *Tip: If your project runs silent builds or full test suites that emit zero output for >10 minutes, increase this value or set `"idle_timeout_seconds": 0`.*
-> - **`timeout_seconds`** *(default `1800` = 30 min)*: Hard wall-clock safety cap per dispatch, preventing runaway infinite-log loops (`exit 1`, `reason=timeout`).
->
-> **Reasoning / Thinking Effort (`--effort`):** Supports `low`, `medium`, `high`, `xhigh`, and `max`. When omitted, `batonflow` uses `default_effort[tier]` (`high` → `high`, `low` → `medium`). Use `effort_map` to safely downgrade unsupported levels during failover (e.g., mapping `max` → `xhigh` for `agy` / Gemini 4).
->
-> **Safe Command Templates:** `commands` supports both **argv arrays** (recommended—executed with `shell: false`, 100% immune to quote/backtick/newline/`$VAR` corruption) and **string templates** (e.g., `"codex exec -m {{model}} -c model_reasoning_effort={{effort}} \"{{task}}\""`, safely tokenized or POSIX-quoted automatically).
+Merge these entries into your existing configuration and keep the Codex model and command entries. Run `--dry-run` with each tier to check how the new command resolves.
 
-### 3-Mode Exhaustion Policy (`short_limit` vs `weekly_limit`)
+## CLI reference
 
-`batonflow` matches CLI failures against `weekly_limit_patterns` first, then `rate_limit_patterns`. When all executors in `executor_chain` are exhausted, it applies your configured policy:
+| Command or flag | Purpose |
+| --- | --- |
+| `init [dir]` | Set up a project. Use `--adapter` to select the client setup, `--permission-mode` to choose the executor preset, or `--force` to overwrite existing scaffold files. |
+| `init --global-skill [target]` | Install the skill for `all`, `antigravity`, `claude-code`, or `codex`. |
+| `upgrade [dir]` | Refresh managed workflow and adapter files while preserving settings and the task board. Use `upgrade --global-skill [target]` to refresh global skills. |
+| `archive [name]` | Move a completed plan to `.batonflow/archive/` and open a fresh `PLAN.md`. Supports `--plan` and `--force`. |
+| `mode <safe\|yolo>` | Switch the permission preset for built-in executor commands. |
+| `--tier <high\|low>` | Select the required model tier for a dispatch. |
+| `--effort <level>` | Override the tier default with `low`, `medium`, `high`, `xhigh`, or `max`. |
+| `--task <text>`, `--task-file <path\|->` | Supply a prompt inline, from a file, or from stdin with `-`. |
+| `--executor <name>` | Run a single executor and disable chain failover. |
+| `--config <path>` | Use a different configuration file. |
+| `--dry-run`, `--mock [scenario]` | Preview routing or run a mock scenario. Run `batonflow --help` for the scenario list. |
+| `--status`, `--reset-state`, `--ignore-cooldown` | Inspect, clear, or bypass saved cooldowns. |
+| `--no-prefix` | Omit the configured executor role prompt for a dispatch. |
 
-```json
-"exhaustion_policy": {
-  "short_limit": "manual_pause",
-  "weekly_limit": "planner_takeover",
-  "auto_wait": {
-    "poll_interval_seconds": 900,
-    "max_wait_seconds": 21600,
-    "buffer_seconds": 30,
-    "on_timeout": "manual_pause"
-  }
-}
-```
+| Exit code | Meaning |
+| --- | --- |
+| `0` | An executor completed successfully. |
+| `1` | The CLI stopped on an error, such as an invalid config, an ordinary executor failure, or a timeout. |
+| `2` | The chain ran out of executors after at least one short-term limit, or every configured executable was missing. |
+| `3` | The chain ran out of executors after a hard quota limit with no short-term limit. |
 
-Both `short_limit` (5-hour rolling window / 429 / RPM) and `weekly_limit` (weekly / monthly / billing quota) accept all **3 modes**:
+After exhaustion, look for a `[batonflow] RESULT` line on stderr with `limit_type` and `next_action`.
 
-| Policy Mode | Behavior | Recommended Use |
-| :--- | :--- | :--- |
-| **`"planner_takeover"`** | Emits `next_action=planner_takeover`. Planner immediately finishes remaining `PLAN.md` tasks with its native tools. | **Default for `weekly_limit`** (quota won't reset for days) |
-| **`"manual_pause"`** | Emits `next_action=manual_pause` + `reset_hint`. Planner cleans dirty diff, marks `[!]` in `PLAN.md`, and pauses for you to resume manually. | **Default for `short_limit`** (wait for 5h window) or users who want to protect Planner quota on `weekly_limit` |
-| **`"auto_wait"`** | `batonflow` parses reset time from CLI stderr (or uses `poll_interval_seconds`), sleeps up to `max_wait_seconds`, and automatically retries the chain. Falls back to `on_timeout` if still exhausted. | Unattended / overnight runs waiting through a 5-hour rolling reset |
+## Contributing
 
-### CLI Commands, Flags & Exit Codes
-
-| Command / Flag | Description |
-| :--- | :--- |
-| `init [dir] [--adapter ...] [--permission-mode safe\|yolo] [--force]` | Initialize config, templates, universal Agent Skill (`.agents/skills/` & `.claude/skills/`), and adapters into `dir` (default: cwd) |
-| `init --global-skill [target] [--force]` | Install the universal Skill globally (`all` / `antigravity` / `claude-code` / `codex`) without creating project files |
-| `mode <safe\|yolo> [--config <path>]` | Switch `codex`/`claude`/`gemini` commands in `batonflow.config.json` between `safe` (workspace-write) and `yolo` (container full-bypass) |
-| `archive [name] [--force] [--plan <path>]` | Archive completed `PLAN.md` to `.batonflow/archive/YYYY-MM-DD-<name>.md` and reset `PLAN.md` to a clean `IDLE` template (preserving Tech Stack & Verification Commands, clearing old milestone tasks & constraints) |
-| `upgrade [dir] [--adapter ...] [--global-skill [target]]` | Safely refresh framework-managed files (`.batonflow/WORKFLOW.md`, `SKILL.md`, rules, `CLAUDE.md` marker block) after updating `batonflow` **without touching** `batonflow.config.json`, `PLAN.md`, or `.claude/settings.json` |
-| `--tier <high\|low>` | Capability tier to route (required for task dispatch) |
-| `--effort <level>` | Reasoning/thinking effort: `low \| medium \| high \| xhigh \| max` (optional; defaults to `default_effort[tier]`) |
-| `--task "<text>"` | Inline task prompt |
-| `--task-file <path\|->` | Read multi-line prompt from file or stdin (`-`) |
-| `--executor <name>` | Force a single executor (no chain failover) |
-| `--config <path>` | Custom config file path |
-| `--dry-run` | Show resolved chain, models, and commands without executing |
-| `--mock [scenario]` | Zero-API demo (`failover`, `success`, `short-limit`, `weekly-limit`, `error`, `auto-wait`) |
-| `--status` | Inspect active cooldowns in `.batonflow/state.json` and policies |
-| `--reset-state` | Clear saved cooldowns immediately |
-| `--ignore-cooldown` | Bypass active cooldowns for this run |
-| `--no-prefix` | Omit `executor_prompt_prefix` for this run |
-
-| Exit Code | Meaning |
-| :---: | :--- |
-| **`0`** | Task executed successfully by an Executor |
-| **`1`** | Normal failure (code/build error, timeout, config error, or blocked nested call) — **no failover** |
-| **`2`** | All executors unavailable/exhausted, with at least one **short-term / 5-hour** limit |
-| **`3`** | All usable executors exhausted by **weekly / hard quota** limits |
-
-On exit `2` or `3`, `batonflow` always prints a machine-readable directive to `stderr`:
-
-```text
-[batonflow] RESULT exit=3 limit_type=weekly_limit next_action=planner_takeover reset_hint="resets on Monday" executors=codex:weekly_limit,claude:weekly_limit,gemini:weekly_limit
-```
-
----
-
-## Safe Coexistence with Existing `AGENTS.md` / `CLAUDE.md`
-
-When a Planner invokes an Executor (e.g., `claude` or `codex`) inside the same repository, the Executor automatically reads the project's `AGENTS.md` / `CLAUDE.md`. `batonflow` prevents role confusion and recursive loops via three layers:
-
-1. **Non-destructive initialization**: `batonflow init` never overwrites `CLAUDE.md`; it appends/updates a short marker block (`<!-- batonflow:start --> ... <!-- batonflow:end -->`).
-2. **Automatic Executor preamble**: Prepends `[BATONFLOW_EXECUTOR_MODE]` instructing the Executor to follow the repo's coding conventions while editing files directly and never touching `PLAN.md`.
-3. **Hard recursion lock**: `batonflow` injects `BATONFLOW_ROLE=executor` and `BATONFLOW_DEPTH=1` into child environments and immediately blocks any nested `batonflow` call.
-
----
-
-## Common Relay Scenarios
-
-1. **Antigravity (Planner) → Codex → Claude → Gemini (Executors)**
-   - Antigravity decomposes architecture into `PLAN.md`, dispatches high-complexity tasks with `--tier high` and boilerplate with `--tier low`, audits every `git diff`, runs tests, and commits checkpoints.
-2. **Claude Code (Planner) → Codex → Gemini (Executors)**
-   - Install with `batonflow init --adapter claude-code`. Claude Code stays focused on planning and verification while delegating heavy implementation loops to Codex and Gemini.
-3. **5-Hour Limit Pause vs Weekly Limit Takeover**
-   - When Codex + Claude + Gemini all hit 5-hour limits (`exit 2`), `PLAN.md` marks `[!]` with the reset hint (or auto-waits if `short_limit: "auto_wait"`).
-   - When all external CLIs hit weekly quota (`exit 3`), the Planner receives `next_action=planner_takeover` and finishes the remaining `PLAN.md` tasks seamlessly.
-4. **Cross-Client Handoff**
-   - Close Antigravity, open Claude Code (or vice versa), point it at `.batonflow/WORKFLOW.md` + `PLAN.md`. Git history + `PLAN.md` Recovery Log restore 100% of context immediately.
-
----
-
-## Adding a New AI CLI Executor
-
-Adding any CLI (e.g., Aider, OpenCode, Qwen Code, or a custom script) requires **zero code changes**—just add it to `batonflow.config.json`:
-
-```json
-{
-  "executor_chain": ["codex", "opencode", "claude"],
-  "tiers": {
-    "high": { "opencode": "openai/gpt-5.3" },
-    "low":  { "opencode": "openai/gpt-5-mini" }
-  },
-  "commands": {
-    "opencode": ["opencode", "run", "--model", "{{model}}", "{{task}}"]
-  }
-}
-```
-
----
-
-## Testing & Releasing
+Use the GitHub issue templates to [report a bug][bug-report], [request a feature][feature-request], or [suggest an executor or adapter][adapter-request]. For a pull request, explain what changed and include the relevant verification results.
 
 ```bash
-# Run the full zero-API-cost test suite (19 tests)
 npm test
-
-# Preview npm package contents
 npm pack --dry-run
 ```
 
-Maintainers publish new versions via **npm Trusted Publishing (OIDC)**—no long-lived `NPM_TOKEN` secrets required—gated by the protected `npm-release` GitHub Environment (`.github/workflows/publish.yml`):
-1. **First-time bootstrap (`v0.1.0`)**: Run `npm login && npm publish --access public` once locally, then bind GitHub Actions under `npmjs.com/package/batonflow/access` → **Trusted Publisher** (`wenzhang1` / `batonflow` / `publish.yml` / `npm-release`).
-2. **All subsequent releases**: Bump `"version"` in `package.json` via PR to `main`, push a matching tag (`git tag v0.1.1 && git push origin v0.1.1`), and approve the deployment gate in **Actions → Publish to npm** (`npm-release`).
-
----
+The test suite exercises the CLI with mock executors. Releases use npm Trusted Publishing. The [publish workflow](.github/workflows/publish.yml) checks that the release tag matches `package.json`, runs tests, and verifies package contents before publishing.
 
 ## License
 
-[MIT](LICENSE)
+batonflow is available under the [MIT License](LICENSE).
+
+## Acknowledgments
+
+README structure adapted from [Best README Template](https://github.com/othneildrew/Best-README-Template).
+
+[Back to top](#readme-top)
+
+[npm-badge]: https://img.shields.io/npm/v/batonflow
+[npm-package]: https://www.npmjs.com/package/batonflow
+[ci-badge]: https://github.com/wenzhang1/batonflow/actions/workflows/ci.yml/badge.svg
+[ci-workflow]: https://github.com/wenzhang1/batonflow/actions/workflows/ci.yml
+[license-badge]: https://img.shields.io/github/license/wenzhang1/batonflow
+[repository]: https://github.com/wenzhang1/batonflow
+[bug-report]: https://github.com/wenzhang1/batonflow/issues/new?template=bug_report.yml
+[feature-request]: https://github.com/wenzhang1/batonflow/issues/new?template=feature_request.yml
+[adapter-request]: https://github.com/wenzhang1/batonflow/issues/new?template=cli_adapter_request.yml
