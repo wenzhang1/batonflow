@@ -1,10 +1,63 @@
-# batonflow
+<a id="readme-top"></a>
 
-**Pass the coding baton across any AI CLI—with automatic failover and zero lost context.**
+[![贡献者][contributors-shield]][contributors-url]
+[![Fork 数][forks-shield]][forks-url]
+[![Star 数][stars-shield]][stars-url]
+[![问题][issues-shield]][issues-url]
+[![MIT 许可证][license-shield]](LICENSE)
 
-[English](README.md) | 简体中文
+<br />
+<div align="center">
+  <a id="batonflow"></a>
+  <h1>batonflow</h1>
+  <p>
+    <strong>Pass the coding baton across any AI CLI—with automatic failover and zero lost context.</strong>
+    <br />
+    <a href="examples/USAGE_GUIDE.zh-CN.md"><strong>查看使用指南 »</strong></a>
+    <br />
+    <br />
+    <a href="#3-零额度消耗体验内置-mock-接力">查看演示</a>
+    &middot;
+    <a href="https://github.com/wenzhang1/batonflow/issues/new?template=bug_report.yml">报告问题</a>
+    &middot;
+    <a href="https://github.com/wenzhang1/batonflow/issues/new?template=feature_request.yml">功能建议</a>
+    <br />
+    <a href="README.md">English</a> · 简体中文
+  </p>
+</div>
 
----
+<details>
+  <summary>目录</summary>
+  <ol>
+    <li><a href="#项目介绍">项目介绍</a></li>
+    <li><a href="#架构与接力流程图">架构与接力流程图</a></li>
+    <li>
+      <a href="#快速开始">快速开始</a>
+      <ul>
+        <li><a href="#环境要求">环境要求</a></li>
+        <li><a href="#1-通过-npm-安装或源码链接">1. 通过 npm 安装（或源码链接）</a></li>
+        <li><a href="#2-进入你的项目一键初始化">2. 进入你的项目一键初始化</a></li>
+        <li><a href="#3-零额度消耗体验内置-mock-接力">3. 零额度消耗体验内置 Mock 接力</a></li>
+        <li><a href="#4-演练检查配置dry-run">4. 演练检查配置（Dry Run）</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#配置说明batonflowconfigjson">配置说明（batonflow.config.json）</a>
+      <ul>
+        <li><a href="#核心字段">核心字段</a></li>
+        <li><a href="#5-小时限额-vs-周限额三模式耗尽策略配置">5 小时限额 vs 周限额：三模式耗尽策略配置</a></li>
+        <li><a href="#命令参数与退出码">命令、参数与退出码</a></li>
+      </ul>
+    </li>
+    <li><a href="#与现有-agentsmd--claudemd-安全共存">与现有 AGENTS.md / CLAUDE.md 安全共存</a></li>
+    <li><a href="#常见接力场景">常见接力场景</a></li>
+    <li><a href="#扩展接入新的-ai-cli">扩展接入新的 AI CLI</a></li>
+    <li><a href="#测试与发版流程">测试与发版流程</a></li>
+    <li><a href="#开源协议">开源协议</a></li>
+  </ol>
+</details>
+
+## 项目介绍
 
 `batonflow` 是一个轻量级、**零外部依赖**、与客户端完全解耦的本地多智能体（**Planner + Executor**）接力调度框架。你可以将任意支持命令行/终端调用的 AI 编码工具（如 **Antigravity / Gemini**、**Claude Code**、**Codex CLI** 或自定义脚本）自由组合为 **规划验收者（Planner）** 与 **代码执行者（Executor）**，实现：
 
@@ -16,7 +69,7 @@
 - **基于 Git 与 `PLAN.md` 的跨客户端断点续传**：随时切换不同 AI 客户端无缝接着干，零上下文丢失。
 - **与项目原有 `AGENTS.md` / `CLAUDE.md` 安全共存**：三层防串台保护（幂等锚点追加、`[BATONFLOW_EXECUTOR_MODE]` 身份前缀、硬递归环境变量锁），保留原有编码规范且杜绝死循环。
 
----
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 ## 架构与接力流程图
 
@@ -40,7 +93,7 @@ flowchart TD
     V -->|"验收失败"| ERR
 ```
 
----
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 ## 快速开始
 
@@ -109,7 +162,7 @@ cd /path/to/your-project
 batonflow --dry-run --tier high --task "验证执行链路与模型路由"
 ```
 
----
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 ## 配置说明（`batonflow.config.json`）
 
@@ -237,7 +290,7 @@ batonflow --dry-run --tier high --task "验证执行链路与模型路由"
 [batonflow] RESULT exit=3 limit_type=weekly_limit next_action=planner_takeover reset_hint="resets on Monday" executors=codex:weekly_limit,claude:weekly_limit,gemini:weekly_limit
 ```
 
----
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 ## 与现有 `AGENTS.md` / `CLAUDE.md` 安全共存
 
@@ -247,7 +300,7 @@ batonflow --dry-run --tier high --task "验证执行链路与模型路由"
 2. **Executor 身份前缀**：默认自动向子任务附加 `[BATONFLOW_EXECUTOR_MODE]` 声明，指示 Executor 遵守仓库原有编码规范、直接修改代码，禁止修改 `PLAN.md`。
 3. **硬防递归锁**：子进程自动注入 `BATONFLOW_ROLE=executor` 与 `BATONFLOW_DEPTH=1`，任何嵌套调用 `batonflow` 都会被立即拦截报错。
 
----
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 ## 常见接力场景
 
@@ -261,7 +314,7 @@ batonflow --dry-run --tier high --task "验证执行链路与模型路由"
 4. **跨客户端断点续传**
    - 早上用 Antigravity 推进到 `T3` 并提交了 checkpoint，下午换 Claude Code 打开同一仓库，读取 `.batonflow/WORKFLOW.md` 与 `PLAN.md` 即可从 `T4` 无损续传。
 
----
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 ## 扩展接入新的 AI CLI
 
@@ -280,7 +333,7 @@ batonflow --dry-run --tier high --task "验证执行链路与模型路由"
 }
 ```
 
----
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 ## 测试与发版流程
 
@@ -296,8 +349,20 @@ npm pack --dry-run
 1. **首次发版初始化（`v0.1.0`）**：在本地运行一次 `npm login && npm publish --access public`，然后在 `npmjs.com/package/batonflow/access` → **Trusted Publisher** 中绑定 GitHub Actions（`wenzhang1` / `batonflow` / `publish.yml` / `npm-release`）。
 2. **后续全部发版**：通过 PR 更新 `package.json` 版本号并合入 `main` → 推送对应 Tag（如 `git tag v0.1.1 && git push origin v0.1.1`）→ 在 **Actions → Publish to npm** 中点击批准 `npm-release` 人工门禁，自动通过 OIDC 附带 `--provenance` 发布到 npm。
 
----
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 ## 开源协议
 
 [MIT](LICENSE)
+
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
+
+[contributors-shield]: https://img.shields.io/github/contributors/wenzhang1/batonflow.svg?style=for-the-badge
+[contributors-url]: https://github.com/wenzhang1/batonflow/graphs/contributors
+[forks-shield]: https://img.shields.io/github/forks/wenzhang1/batonflow.svg?style=for-the-badge
+[forks-url]: https://github.com/wenzhang1/batonflow/forks
+[stars-shield]: https://img.shields.io/github/stars/wenzhang1/batonflow.svg?style=for-the-badge
+[stars-url]: https://github.com/wenzhang1/batonflow/stargazers
+[issues-shield]: https://img.shields.io/github/issues/wenzhang1/batonflow.svg?style=for-the-badge
+[issues-url]: https://github.com/wenzhang1/batonflow/issues
+[license-shield]: https://img.shields.io/github/license/wenzhang1/batonflow.svg?style=for-the-badge

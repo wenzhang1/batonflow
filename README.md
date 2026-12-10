@@ -1,10 +1,63 @@
-# batonflow
+<a id="readme-top"></a>
 
-**Pass the coding baton across any AI CLI—with automatic failover and zero lost context.**
+[![Contributors][contributors-shield]][contributors-url]
+[![Forks][forks-shield]][forks-url]
+[![Stars][stars-shield]][stars-url]
+[![Issues][issues-shield]][issues-url]
+[![MIT License][license-shield]](LICENSE)
 
-English | [简体中文](README.zh-CN.md)
+<br />
+<div align="center">
+  <a id="batonflow"></a>
+  <h1>batonflow</h1>
+  <p>
+    <strong>Pass the coding baton across any AI CLI—with automatic failover and zero lost context.</strong>
+    <br />
+    <a href="examples/USAGE_GUIDE.md"><strong>Explore the docs »</strong></a>
+    <br />
+    <br />
+    <a href="#3-try-built-in-mock-relay-zero-api-cost">View Demo</a>
+    &middot;
+    <a href="https://github.com/wenzhang1/batonflow/issues/new?template=bug_report.yml">Report Bug</a>
+    &middot;
+    <a href="https://github.com/wenzhang1/batonflow/issues/new?template=feature_request.yml">Request Feature</a>
+    <br />
+    English · <a href="README.zh-CN.md">简体中文</a>
+  </p>
+</div>
 
----
+<details>
+  <summary>Table of Contents</summary>
+  <ol>
+    <li><a href="#about-the-project">About The Project</a></li>
+    <li><a href="#architecture--relay-flow">Architecture &amp; Relay Flow</a></li>
+    <li>
+      <a href="#quick-start">Quick Start</a>
+      <ul>
+        <li><a href="#requirements">Requirements</a></li>
+        <li><a href="#1-install-via-npm-or-from-source">1. Install via npm (or From Source)</a></li>
+        <li><a href="#2-initialize-inside-any-project">2. Initialize Inside Any Project</a></li>
+        <li><a href="#3-try-built-in-mock-relay-zero-api-cost">3. Try Built-in Mock Relay (Zero API Cost)</a></li>
+        <li><a href="#4-dry-run-verify">4. Dry-Run Verify</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#configuration-reference-batonflowconfigjson">Configuration Reference (batonflow.config.json)</a>
+      <ul>
+        <li><a href="#core-sections">Core Sections</a></li>
+        <li><a href="#3-mode-exhaustion-policy-short_limit-vs-weekly_limit">3-Mode Exhaustion Policy (short_limit vs weekly_limit)</a></li>
+        <li><a href="#cli-commands-flags--exit-codes">CLI Commands, Flags &amp; Exit Codes</a></li>
+      </ul>
+    </li>
+    <li><a href="#safe-coexistence-with-existing-agentsmd--claudemd">Safe Coexistence with Existing AGENTS.md / CLAUDE.md</a></li>
+    <li><a href="#common-relay-scenarios">Common Relay Scenarios</a></li>
+    <li><a href="#adding-a-new-ai-cli-executor">Adding a New AI CLI Executor</a></li>
+    <li><a href="#testing--releasing">Testing &amp; Releasing</a></li>
+    <li><a href="#license">License</a></li>
+  </ol>
+</details>
+
+## About The Project
 
 `batonflow` is a lightweight, **zero-dependency**, client-decoupled local multi-agent (**Planner + Executor**) relay scheduler. Pair any AI coding CLI—such as **Antigravity / Gemini**, **Claude Code**, **Codex CLI**, or custom local wrappers—into a resilient coding pipeline featuring:
 
@@ -16,7 +69,7 @@ English | [简体中文](README.zh-CN.md)
 - **Cross-client checkpoint resume**: Git commits + `PLAN.md` preserve exact state so any Planner client can resume seamlessly with zero lost context.
 - **Safe coexistence with `AGENTS.md` / `CLAUDE.md`**: Three-layer anti-collision protection (idempotent marker append, `[BATONFLOW_EXECUTOR_MODE]` preamble, and hard `BATONFLOW_DEPTH` recursion lock).
 
----
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Architecture & Relay Flow
 
@@ -40,7 +93,7 @@ flowchart TD
     V -->|"Fail"| ERR
 ```
 
----
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Quick Start
 
@@ -107,7 +160,7 @@ cd /path/to/your-project
 batonflow --dry-run --tier high --task "Verify executor chain and model routing"
 ```
 
----
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Configuration Reference (`batonflow.config.json`)
 
@@ -235,7 +288,7 @@ On exit `2` or `3`, `batonflow` always prints a machine-readable directive to `s
 [batonflow] RESULT exit=3 limit_type=weekly_limit next_action=planner_takeover reset_hint="resets on Monday" executors=codex:weekly_limit,claude:weekly_limit,gemini:weekly_limit
 ```
 
----
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Safe Coexistence with Existing `AGENTS.md` / `CLAUDE.md`
 
@@ -245,7 +298,7 @@ When a Planner invokes an Executor (e.g., `claude` or `codex`) inside the same r
 2. **Automatic Executor preamble**: Prepends `[BATONFLOW_EXECUTOR_MODE]` instructing the Executor to follow the repo's coding conventions while editing files directly and never touching `PLAN.md`.
 3. **Hard recursion lock**: `batonflow` injects `BATONFLOW_ROLE=executor` and `BATONFLOW_DEPTH=1` into child environments and immediately blocks any nested `batonflow` call.
 
----
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Common Relay Scenarios
 
@@ -259,7 +312,7 @@ When a Planner invokes an Executor (e.g., `claude` or `codex`) inside the same r
 4. **Cross-Client Handoff**
    - Close Antigravity, open Claude Code (or vice versa), point it at `.batonflow/WORKFLOW.md` + `PLAN.md`. Git history + `PLAN.md` Recovery Log restore 100% of context immediately.
 
----
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Adding a New AI CLI Executor
 
@@ -278,7 +331,7 @@ Adding any CLI (e.g., Aider, OpenCode, Qwen Code, or a custom script) requires *
 }
 ```
 
----
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Testing & Releasing
 
@@ -294,8 +347,20 @@ Maintainers publish new versions via **npm Trusted Publishing (OIDC)**—no long
 1. **First-time bootstrap (`v0.1.0`)**: Run `npm login && npm publish --access public` once locally, then bind GitHub Actions under `npmjs.com/package/batonflow/access` → **Trusted Publisher** (`wenzhang1` / `batonflow` / `publish.yml` / `npm-release`).
 2. **All subsequent releases**: Bump `"version"` in `package.json` via PR to `main`, push a matching tag (`git tag v0.1.1 && git push origin v0.1.1`), and approve the deployment gate in **Actions → Publish to npm** (`npm-release`).
 
----
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## License
 
 [MIT](LICENSE)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+[contributors-shield]: https://img.shields.io/github/contributors/wenzhang1/batonflow.svg?style=for-the-badge
+[contributors-url]: https://github.com/wenzhang1/batonflow/graphs/contributors
+[forks-shield]: https://img.shields.io/github/forks/wenzhang1/batonflow.svg?style=for-the-badge
+[forks-url]: https://github.com/wenzhang1/batonflow/forks
+[stars-shield]: https://img.shields.io/github/stars/wenzhang1/batonflow.svg?style=for-the-badge
+[stars-url]: https://github.com/wenzhang1/batonflow/stargazers
+[issues-shield]: https://img.shields.io/github/issues/wenzhang1/batonflow.svg?style=for-the-badge
+[issues-url]: https://github.com/wenzhang1/batonflow/issues
+[license-shield]: https://img.shields.io/github/license/wenzhang1/batonflow.svg?style=for-the-badge
